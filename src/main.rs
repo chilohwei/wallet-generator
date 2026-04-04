@@ -1,5 +1,6 @@
 // Offline multi-chain wallet generator CLI.
 mod chains;
+mod deposit;
 mod slip0010;
 mod types;
 
@@ -17,9 +18,14 @@ use types::{BtcAddressKind, Coin};
 use zeroize::Zeroize;
 
 use crate::chains::derive_all;
+use crate::deposit::{collect_deposit_hints, deposit_guide_markdown, DepositHints};
 
 #[derive(Parser)]
-#[command(name = "wallet-generator", version, about = "Offline BTC / ETH / SOL / TRX HD wallet CLI")]
+#[command(
+    name = "wallet-generator",
+    version,
+    about = "Offline HD wallet: BTC, ETH (all EVM), SOL, TRX, ATOM + USDT deposit guide"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -36,8 +42,8 @@ enum Commands {
         /// BIP39 word count: 12, 15, 18, 21, or 24.
         #[arg(long, default_value_t = 24_u32)]
         words: u32,
-        /// Comma-separated: btc,eth,sol,trx (TRX address = USDT TRC-20).
-        #[arg(long, default_value = "btc,eth,sol,trx")]
+        /// Comma-separated: btc,eth,sol,trx,atom (TRX=TRC-20 USDT; eth=BNB/BSC/Polygon… same 0x).
+        #[arg(long, default_value = "btc,eth,sol,trx,atom")]
         coins: String,
         #[arg(long, default_value = "both")]
         btc_kind: String,
@@ -64,8 +70,8 @@ enum Commands {
     },
     /// Restore from an existing mnemonic (reads mnemonic from stdin).
     Restore {
-        /// Comma-separated: btc,eth,sol,trx (TRX address = USDT TRC-20).
-        #[arg(long, default_value = "btc,eth,sol,trx")]
+        /// Comma-separated: btc,eth,sol,trx,atom (TRX=TRC-20 USDT; eth=BNB/BSC/Polygon… same 0x).
+        #[arg(long, default_value = "btc,eth,sol,trx,atom")]
         coins: String,
         #[arg(long, default_value = "both")]
         btc_kind: String,
@@ -330,6 +336,7 @@ fn run_derive(
 #[derive(Serialize)]
 struct JsonOut<'a> {
     mnemonic: Option<String>,
+    deposit_hints: DepositHints,
     wallets: Vec<JsonWallet<'a>>,
 }
 
@@ -348,12 +355,14 @@ fn json_output(
     wallets: &[chains::DerivedWallet],
     quiet: bool,
 ) -> Result<String> {
+    let hints = collect_deposit_hints(wallets);
     let out = JsonOut {
         mnemonic: if quiet {
             None
         } else {
             Some(mnemonic.to_string())
         },
+        deposit_hints: hints,
         wallets: wallets
             .iter()
             .map(|w| JsonWallet {
@@ -444,6 +453,8 @@ fn build_markdown(mnemonic: &str, wallets: &[chains::DerivedWallet]) -> String {
         }
         out.push('\n');
     }
+    let hints = collect_deposit_hints(wallets);
+    out.push_str(&deposit_guide_markdown(&hints));
     out
 }
 
@@ -451,8 +462,8 @@ fn print_banner() {
     eprintln!(
         r"
 ╔══════════════════════════════════════════════════════════════════╗
-║  OFFLINE MULTI-CHAIN WALLET GENERATOR v0.3 (Rust)                 ║
-║  BTC (SegWit + Taproot) | ETH | SOL (SLIP-0010) | TRX             ║
+║  OFFLINE MULTI-CHAIN WALLET GENERATOR (Rust)                      ║
+║  BTC | ETH+EVM | SOL | TRX | ATOM  +  USDT deposit notes         ║
 ╚══════════════════════════════════════════════════════════════════╝
 "
     );

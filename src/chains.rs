@@ -1,7 +1,9 @@
 // Chain-specific address derivation from HD seed.
 use anyhow::{Context, Result};
+use bech32::{encode, Bech32, Hrp};
 use bitcoin::bip32::{DerivationPath, Xpriv};
-use bitcoin::secp256k1::{Keypair, Secp256k1, SecretKey};
+use bitcoin::hashes::{sha256, Hash as HashTrait, ripemd160};
+use bitcoin::secp256k1::{Keypair, PublicKey, Secp256k1, SecretKey};
 use bitcoin::{
     address::NetworkChecked,
     Address, CompressedPublicKey, Network, PrivateKey as BtcPrivateKey,
@@ -129,7 +131,7 @@ fn solana_derive(seed: &[u8], account: u32) -> Result<DerivedWallet> {
     })
 }
 
-fn btc_segwit(seed: &[u8], account: u32, index: u32) -> Result<(DerivedWallet, [u8; 32])> {
+fn btc_segwit(seed: &[u8], account: u32, index: u32) -> Result<DerivedWallet> {
     let path = format!("m/84'/0'/{account}'/0/{index}");
     let sk = derive_secp_private_key(seed, &path)?;
     let mut sk_bytes = sk.secret_bytes();
@@ -141,22 +143,19 @@ fn btc_segwit(seed: &[u8], account: u32, index: u32) -> Result<(DerivedWallet, [
     let addr_str = addr.to_string();
     let wif = Zeroizing::new(btc_priv.to_wif());
     let hex_key = Zeroizing::new(hex::encode(sk_bytes));
-
-    let ret_sk = sk_bytes;
     sk_bytes.zeroize();
 
-    let w = DerivedWallet {
+    Ok(DerivedWallet {
         coin: "BTC".into(),
         address: addr_str,
         private_key_display: wif,
         private_key_hex: Some(hex_key),
         path: path.clone(),
         extra: Some("Native SegWit (BIP84 P2WPKH)".into()),
-    };
-    Ok((w, ret_sk))
+    })
 }
 
-fn btc_taproot(seed: &[u8], account: u32, index: u32) -> Result<(DerivedWallet, [u8; 32])> {
+fn btc_taproot(seed: &[u8], account: u32, index: u32) -> Result<DerivedWallet> {
     let path = format!("m/86'/0'/{account}'/0/{index}");
     let sk = derive_secp_private_key(seed, &path)?;
     let mut sk_bytes = sk.secret_bytes();
@@ -168,19 +167,16 @@ fn btc_taproot(seed: &[u8], account: u32, index: u32) -> Result<(DerivedWallet, 
     let addr_str = addr.to_string();
     let wif = Zeroizing::new(btc_priv.to_wif());
     let hex_key = Zeroizing::new(hex::encode(sk_bytes));
-
-    let ret_sk = sk_bytes;
     sk_bytes.zeroize();
 
-    let w = DerivedWallet {
+    Ok(DerivedWallet {
         coin: "BTC (Taproot)".into(),
         address: addr_str,
         private_key_display: wif,
         private_key_hex: Some(hex_key),
         path: path.clone(),
         extra: Some("Taproot (BIP86 key-path only)".into()),
-    };
-    Ok((w, ret_sk))
+    })
 }
 
 fn eth_wallet(seed: &[u8], account: u32, index: u32) -> Result<DerivedWallet> {
@@ -200,7 +196,35 @@ fn eth_wallet(seed: &[u8], account: u32, index: u32) -> Result<DerivedWallet> {
         private_key_display: hex_key.clone(),
         private_key_hex: Some(hex_key),
         path,
-        extra: Some("Same address on EVM L2s; USDT ERC-20".into()),
+        extra: Some(
+            "Same 0x on all EVM chains (ETH, BNB/BSC, Polygon, Arb, OP, Base, Avalanche C-Chain, …); USDT ERC-20/BEP-20"
+                .into(),
+        ),
+    })
+}
+
+/// Cosmos Hub account address (Bech32 `cosmos...`).
+/// Algorithm: Bech32(`cosmos`, ripemd160(sha256(compressed_pubkey))).
+fn atom_wallet(seed: &[u8], account: u32, index: u32) -> Result<DerivedWallet> {
+    let path = format!("m/44'/118'/{account}'/0/{index}");
+    let sk = derive_secp_private_key(seed, &path)?;
+    let mut sk_bytes = sk.secret_bytes();
+    let secp = secp();
+    let pk = PublicKey::from_secret_key(&secp, &sk);
+    let compressed = pk.serialize();
+    let sha = sha256::Hash::hash(&compressed);
+    let rip = ripemd160::Hash::hash(sha.as_byte_array());
+    let hrp = Hrp::parse("cosmos").context("cosmos hrp")?;
+    let addr = encode::<Bech32>(hrp, rip.as_byte_array()).context("cosmos bech32 encode")?;
+    let hex_key = Zeroizing::new(hex::encode(sk_bytes));
+    sk_bytes.zeroize();
+    Ok(DerivedWallet {
+        coin: "ATOM (Cosmos Hub)".into(),
+        address: addr,
+        private_key_display: hex_key.clone(),
+        private_key_hex: Some(hex_key),
+        path,
+        extra: Some("BIP44 coin type 118; Keplr/Cosmostation-style path".into()),
     })
 }
 
@@ -239,8 +263,8 @@ fn verify_determinism(
     let check = match coin {
         Coin::Btc => {
             match btc_kind {
-                BtcAddressKind::Segwit => btc_segwit(seed, account, index)?.0.address,
-                BtcAddressKind::Taproot => btc_taproot(seed, account, index)?.0.address,
+                BtcAddressKind::Segwit => btc_segwit(seed, account, index)?.address,
+                BtcAddressKind::Taproot => btc_taproot(seed, account, index)?.address,
                 BtcAddressKind::Both => {
                     return Ok(());
                 }
@@ -249,6 +273,7 @@ fn verify_determinism(
         Coin::Eth => eth_wallet(seed, account, index)?.address,
         Coin::Sol => solana_derive(seed, account)?.address,
         Coin::Trx => trx_wallet(seed, account, index)?.address,
+        Coin::Atom => atom_wallet(seed, account, index)?.address,
     };
     if check != original.address {
         anyhow::bail!(
@@ -272,22 +297,22 @@ pub fn derive_all(
         match c {
             Coin::Btc => match btc_kind {
                 BtcAddressKind::Segwit => {
-                    let (w, _sk) = btc_segwit(seed, account, index)?;
+                    let w = btc_segwit(seed, account, index)?;
                     if verify {
                         verify_determinism(Coin::Btc, seed, BtcAddressKind::Segwit, account, index, &w)?;
                     }
                     wallets.push(w);
                 }
                 BtcAddressKind::Taproot => {
-                    let (w, _sk) = btc_taproot(seed, account, index)?;
+                    let w = btc_taproot(seed, account, index)?;
                     if verify {
                         verify_determinism(Coin::Btc, seed, BtcAddressKind::Taproot, account, index, &w)?;
                     }
                     wallets.push(w);
                 }
                 BtcAddressKind::Both => {
-                    let (w1, _) = btc_segwit(seed, account, index)?;
-                    let (w2, _) = btc_taproot(seed, account, index)?;
+                    let w1 = btc_segwit(seed, account, index)?;
+                    let w2 = btc_taproot(seed, account, index)?;
                     if verify {
                         verify_determinism(Coin::Btc, seed, BtcAddressKind::Segwit, account, index, &w1)?;
                         verify_determinism(Coin::Btc, seed, BtcAddressKind::Taproot, account, index, &w2)?;
@@ -314,6 +339,13 @@ pub fn derive_all(
                 let w = trx_wallet(seed, account, index)?;
                 if verify {
                     verify_determinism(Coin::Trx, seed, btc_kind, account, index, &w)?;
+                }
+                wallets.push(w);
+            }
+            Coin::Atom => {
+                let w = atom_wallet(seed, account, index)?;
+                if verify {
+                    verify_determinism(Coin::Atom, seed, btc_kind, account, index, &w)?;
                 }
                 wallets.push(w);
             }

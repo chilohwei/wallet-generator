@@ -1,6 +1,8 @@
 # wallet-generator
 
-离线多链 HD 钱包地址生成器。**Rust** 单二进制，支持 **BTC（BIP84 SegWit + BIP86 Taproot）**、**ETH**、**SOL（SLIP-0010 Ed25519）**、**TRX**。
+离线多链 HD 钱包地址生成器。**Rust** 单二进制，支持 **BTC**（BIP84 / BIP86）、**ETH 及全部 EVM 同款 `0x` 地址**（含 BNB/BSC、Polygon 等）、**SOL**（SLIP-0010）、**TRX**、**Cosmos Hub ATOM**（`cosmos1…` Bech32）。导出的 `wallet.md` / `--json` 含 **USDT 等多链收款说明**（英文段落，便于直接给付款方看）。
+
+**无法**在单一工具里覆盖「全世界每一条公链」的不同编码（如 TON、XRPL、Sui 等）；未列出的链需要各链专用钱包或另行实现派生。
 
 ## 安全设计
 
@@ -28,6 +30,7 @@
 | `bip39` | 2.2 | BIP39 助记词编解码 |
 | `getrandom` + `rand_core` | 0.2 / 0.6 | OS 级 CSPRNG |
 | `zeroize` | 1.8 | 内存清零 |
+| `bech32` | 0.11 | Cosmos Hub 地址编码 |
 
 **不含**：`rand`（userspace PRNG）、`slip10`、`curve25519-dalek 3.x`、任何网络库。
 
@@ -48,16 +51,27 @@ cargo build --release
 | `-h` / `--help` | 帮助；子命令帮助：`new --help`、`restore --help` |
 | `-V` / `--version` | 版本号 |
 
-链名称与稳定币（本工具不单独列 `usdt`，按网络用 ETH/TRX）：
+链名称与稳定币（工具不单独写 `usdt` 关键字，按网络选币）：
 
-| 资产 | `--coins` 里写什么 | 收款地址 |
-|------|-------------------|----------|
-| BTC | `btc` | `bc1…`（SegWit）或 `bc1p…`（Taproot） |
-| ETH / **USDT ERC-20** | `eth` | 同一 `0x…` 地址 |
-| SOL | `sol` | Base58 公钥地址 |
-| TRX / **USDT TRC-20** | `trx` | 同一 `T…` 地址 |
+| 资产 / 网络族 | `--coins` | 收款地址 | 说明 |
+|----------------|-----------|----------|------|
+| BTC | `btc` | `bc1…` / `bc1p…` | 链上 USDT 极少，一般不用于收 USDT |
+| **EVM 全族**（ETH、**BNB/BSC**、Polygon、Arbitrum、Optimism、Base、Avalanche C-Chain…） | `eth`（别名 `evm`） | **同一个** `0x…` | **USDT ERC-20 / BEP-20 等都是这个地址**；付款方必须在钱包里**选对接链** |
+| SOL / **USDT SPL** | `sol` | Base58 | 与 `0x`、`T…` **不同** |
+| TRX / **USDT TRC-20** | `trx` | `T…` | 仅波场 |
+| Cosmos Hub / **ATOM** | `atom`（别名 `cosmos`） | `cosmos1…` | 链上 USDT 依赖具体代币/桥，到账前请自行核对 |
 
-`--coins` 为**一个逗号分隔字符串**，例如 `btc,eth,sol,trx`（默认即四链；不要拆成多个 `--coins` 重复传参）。
+`--coins` 为**一个逗号分隔字符串**，默认 `btc,eth,sol,trx,atom`。不要拆成多个 `--coins` 重复传参（会导致解析异常）。
+
+### 对外怎么给「USDT 地址」
+
+- **没有**一行文字能让付款方在任意链上随便选网络都打进来；选错网络通常会**丢币**。
+- **可以给一张小表**（生成的 `wallet.md` 末尾与 `--json` 的说明一致）：
+  1. **一行 `0x…`**：写明「所有 EVM（以太坊、BSC、Polygon…）**地址相同**；转 USDT 时**必须选对网络**」。
+  2. **一行 `T…`**：仅 TRC-20。
+  3. **一行 Solana Base58**：仅 SPL。
+  4. **一行 `cosmos1…`**：仅 Cosmos Hub / 你确认过的 IBC 场景。
+- `--json` 里的 `deposit_hints` 字段把这些地址拆好，便于收银台或文档复用。
 
 ### 交互模式（无子命令）
 
@@ -74,11 +88,11 @@ wallet-generator new [OPTIONS]
 ```
 
 ```bash
-# 示例：BTC + ETH（含 ERC-20 USDT）+ SOL + TRX（含 TRC-20 USDT），SegWit + Taproot 两种 BTC
+# 示例：BTC + 全 EVM 共用 0x + SOL + TRX + Cosmos Hub（默认即此组合）
 ./target/release/wallet-generator new \
   --skip-network-check \
   --words 24 \
-  --coins btc,eth,sol,trx \
+  --coins btc,eth,sol,trx,atom \
   --btc-kind both \
   --account 0 \
   --index 0 \
@@ -87,14 +101,14 @@ wallet-generator new [OPTIONS]
 # 只要一种 BTC 地址（省输出）
 ./target/release/wallet-generator new \
   --skip-network-check \
-  --coins btc,eth,sol,trx \
+  --coins btc,eth,sol,trx,atom \
   --btc-kind segwit \
   --output wallet.md
 
-# 仅打印 JSON，不落盘
+# 仅打印 JSON，不落盘（含 deposit_hints）
 ./target/release/wallet-generator new \
   --skip-network-check \
-  --coins btc,eth,sol,trx \
+  --coins btc,eth,sol,trx,atom \
   --btc-kind segwit \
   --json \
   --stdout-only
@@ -102,7 +116,7 @@ wallet-generator new [OPTIONS]
 # 助记词/私钥不打印到终端（仍会写 --output，除非再加 --stdout-only）
 ./target/release/wallet-generator new \
   --skip-network-check \
-  --coins btc,eth,sol,trx \
+  --coins btc,eth,sol,trx,atom \
   --quiet-sensitive \
   --output wallet.md
 ```
@@ -110,7 +124,7 @@ wallet-generator new [OPTIONS]
 | 选项 | 默认值 | 说明 |
 |------|--------|------|
 | `--words` | `24` | `12` / `15` / `18` / `21` / `24` |
-| `--coins` | `btc,eth,sol,trx` | 逗号分隔：`btc`,`eth`,`sol`,`trx` |
+| `--coins` | `btc,eth,sol,trx,atom` | 逗号分隔：`btc`，`eth`/`evm`，`sol`，`trx`，`atom`/`cosmos` |
 | `--btc-kind` | `both` | `segwit`（BIP84）/ `taproot`（BIP86）/ `both`（各一条 BTC） |
 | `--account` | `0` | HD `account` 下标（各协议路径中 `{account}'`） |
 | `--index` | `0` | 仅 **BTC/ETH/TRX** 的地址序号（路径末段）；**SOL** 仍用 SLIP 路径中的固定 `0'` |
@@ -133,12 +147,12 @@ wallet-generator restore [OPTIONS]
 # 单行助记词可用管道（注意不要多行、不要多余空格）
 printf '%s\n' "word1 word2 ... word24" | ./target/release/wallet-generator restore \
   --skip-network-check \
-  --coins btc,eth,sol,trx \
+  --coins btc,eth,sol,trx,atom \
   --btc-kind segwit \
   --output restored.md
 
 # 多词、防历史：在终端里直接跑 restore，按提示粘贴一行后回车
-./target/release/wallet-generator restore --skip-network-check --coins eth,trx
+./target/release/wallet-generator restore --skip-network-check --coins eth,trx,atom
 ```
 
 ### BIP39 扩展密码（passphrase）
@@ -162,6 +176,7 @@ printf '%s\n' "word1 ... word24" | ./target/release/wallet-generator restore --s
 | ETH | `m/44'/60'/{account}'/0/{index}` | BIP44 |
 | SOL | `m/44'/501'/{account}'/0'` | SLIP-0010 Ed25519 |
 | TRX | `m/44'/195'/{account}'/0/{index}` | BIP44 |
+| ATOM (Cosmos Hub) | `m/44'/118'/{account}'/0/{index}` | BIP44 + Bech32 `cosmos` |
 
 ## 许可证
 

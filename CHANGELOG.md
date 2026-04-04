@@ -5,6 +5,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-04-04
+
+### Added
+
+- **Cosmos Hub** (`atom` / `cosmos`): `cosmos1…` via `ripemd160(sha256(compressed_pubkey))` + Bech32, path `m/44'/118'/…`.
+- **`deposit_hints`** in JSON and English **USDT / stablecoin deposit guide** appendix in `wallet.md`.
+- CLI aliases: `evm` → ETH, `cosmos` → ATOM.
+
+### Changed
+
+- Default `--coins`: `btc,eth,sol,trx,atom`.
+- ETH note clarifies same `0x` on BNB/BSC, Polygon, L2s, etc.
+
+### Fixed
+
+- BTC SegWit/Taproot derivation: removed unused extra secret return value so a 32-byte key copy is not left on the stack uncleared.
+
+[0.4.0]: https://github.com/chilohwei/wallet-generator/compare/v0.3.0...v0.4.0
+
 ## [0.3.0] - 2026-04-04
 
 ### Added

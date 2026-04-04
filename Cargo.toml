@@ -1,13 +1,14 @@
 [package]
 name = "wallet-generator"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
-description = "Offline multi-chain HD wallet generator (BTC/ETH/SOL/TRX)"
+description = "Offline multi-chain HD wallet generator (BTC/ETH/SOL/TRX/ATOM)"
 license = "MIT"
 rust-version = "1.74"
 
 [dependencies]
 anyhow = "1"
+bech32 = "0.11"
 bip39 = "2"
 bitcoin = "0.32"
 bs58 = "0.5"

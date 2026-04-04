@@ -7,10 +7,17 @@ pub enum Coin {
     Eth,
     Sol,
     Trx,
+    Atom,
 }
 
 impl Coin {
-    pub const ALL: [Coin; 4] = [Coin::Btc, Coin::Eth, Coin::Sol, Coin::Trx];
+    pub const ALL: [Coin; 5] = [
+        Coin::Btc,
+        Coin::Eth,
+        Coin::Sol,
+        Coin::Trx,
+        Coin::Atom,
+    ];
 
     pub fn parse_list(s: &str) -> anyhow::Result<Vec<Coin>> {
         let mut out = Vec::new();
@@ -22,7 +29,7 @@ impl Coin {
             out.push(Coin::from_str(&p)?);
         }
         if out.is_empty() {
-            anyhow::bail!("--coins must list at least one of: btc,eth,sol,trx");
+            anyhow::bail!("--coins must list at least one of: btc,eth,sol,trx,atom");
         }
         Ok(out)
     }
@@ -34,10 +41,13 @@ impl FromStr for Coin {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "btc" | "bitcoin" => Ok(Coin::Btc),
-            "eth" | "ethereum" => Ok(Coin::Eth),
+            "eth" | "ethereum" | "evm" => Ok(Coin::Eth),
             "sol" | "solana" => Ok(Coin::Sol),
             "trx" | "tron" => Ok(Coin::Trx),
-            _ => anyhow::bail!("unknown coin {s:?}; use btc,eth,sol,trx"),
+            "atom" | "cosmos" | "cosmoshub" => Ok(Coin::Atom),
+            _ => anyhow::bail!(
+                "unknown coin {s:?}; use btc, eth, sol, trx, atom (aliases: evm, cosmos)"
+            ),
         }
     }
 }
