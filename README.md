@@ -1,141 +1,168 @@
-# Offline Cryptocurrency Wallet Generator
+# wallet-generator
 
-一个安全的离线加密货币钱包生成器，支持 BTC、ETH、SOL 和 USDT (TRC-20)。
+离线多链 HD 钱包地址生成器。**Rust** 单二进制，支持 **BTC（BIP84 SegWit + BIP86 Taproot）**、**ETH**、**SOL（SLIP-0010 Ed25519）**、**TRX**。
 
-## 🔐 安全须知
+## 安全设计
 
-**重要：请务必遵循以下安全准则！**
+| 措施 | 说明 |
+|------|------|
+| **OS 熵源** | 熵直接来自 `OsRng`（`getrandom` → `/dev/urandom` / `BCryptGenRandom`），不经 userspace PRNG |
+| **无 CVE 依赖** | 自实现 SLIP-0010 Ed25519 派生，不依赖 `slip10` crate（其传递依赖 `curve25519-dalek 3.x` 存在 CVE-2024-58262 时序侧信道） |
+| **`Zeroizing<T>`** | 私钥、seed、entropy 在 drop 时自动覆写清零（`zeroize` crate） |
+| **`mlock`** | Unix 上对 seed 调用 `mlock()` 防止交换到磁盘 |
+| **无 CLI 敏感参数** | 助记词和 passphrase **不接受命令行参数**，防止泄露到 shell history / `ps`；passphrase 仅从 `WALLET_BIP39_PASSPHRASE` 环境变量读取 |
+| **文件权限 `0600`** | Unix 上输出 markdown 仅 owner 可读写 |
+| **断网检测** | 尝试 TCP 连接 `8.8.8.8:53`，联网时警告并要求确认（不能替代物理隔离） |
+| **二次派生自检** | 默认开启 `--verify`：地址生成后再派生一次比对，排除瞬态故障 |
 
-1. **断网运行**：在完全断开网络的电脑上运行此程序
-2. **保密助记词**：永远不要与任何人分享你的助记词或私钥
-3. **纸质备份**：将助记词写在纸上，不要保存在任何电子设备中
-4. **多重备份**：制作 2-3 份备份，存放在不同的安全位置
-5. **验证地址**：使用前先用小额测试转账验证地址正确性
+### 依赖审计
 
-## 📦 安装依赖
+所有密码学操作使用的库：
 
-在联网状态下安装依赖（安装完成后断网）：
+| 库 | 版本 | 用途 |
+|----|------|------|
+| `bitcoin` (rust-bitcoin) | 0.32 | BIP32 HD 派生 + secp256k1 + Bech32 编址 |
+| `k256` (RustCrypto) | 0.13 | ETH/TRX 的 secp256k1 公钥推导 |
+| `ed25519-dalek` | 2.2 → `curve25519-dalek 4.1.3` | SOL Ed25519 签名密钥对 |
+| `sha2` / `sha3` / `hmac` (RustCrypto) | 0.10 / 0.10 / 0.12 | SHA-256、Keccak-256、HMAC-SHA512 |
+| `bip39` | 2.2 | BIP39 助记词编解码 |
+| `getrandom` + `rand_core` | 0.2 / 0.6 | OS 级 CSPRNG |
+| `zeroize` | 1.8 | 内存清零 |
 
-```bash
-# 创建虚拟环境（推荐）
-python3 -m venv venv
-source venv/bin/activate  # macOS/Linux
-# 或 venv\Scripts\activate  # Windows
+**不含**：`rand`（userspace PRNG）、`slip10`、`curve25519-dalek 3.x`、任何网络库。
 
-# 安装依赖
-pip install -r requirements.txt
-
-# 可选：安装 SOL 支持
-pip install pynacl
-```
-
-## 🚀 使用方法
-
-### 1. 断开网络连接
-
-```bash
-# macOS
-networksetup -setairportpower en0 off
-
-# 或手动关闭 WiFi / 拔掉网线
-```
-
-### 2. 运行程序
+## 构建
 
 ```bash
-python wallet_generator.py
+cargo build --release
+# 产物：target/release/wallet-generator
 ```
 
-### 3. 选择操作
+## 用法
 
-- **选项 1**：生成新钱包（创建新的助记词）
-- **选项 2**：从现有助记词恢复钱包
+### 全局选项
 
-### 4. 记录信息
+| 选项 | 说明 |
+|------|------|
+| `--skip-network-check` | 不探测 `8.8.8.8:53`；脚本/CI 或已确认离线时使用 |
+| `-h` / `--help` | 帮助；子命令帮助：`new --help`、`restore --help` |
+| `-V` / `--version` | 版本号 |
 
-程序会显示：
-- 24 个助记词（**必须手写记录！**）
-- BTC 地址（Native SegWit，bc1 开头）
-- ETH 地址（0x 开头，同时支持 USDT ERC-20）
-- SOL 地址
-- TRX 地址（用于 USDT TRC-20，手续费最低）
+链名称与稳定币（本工具不单独列 `usdt`，按网络用 ETH/TRX）：
 
-## 📋 输出示例
+| 资产 | `--coins` 里写什么 | 收款地址 |
+|------|-------------------|----------|
+| BTC | `btc` | `bc1…`（SegWit）或 `bc1p…`（Taproot） |
+| ETH / **USDT ERC-20** | `eth` | 同一 `0x…` 地址 |
+| SOL | `sol` | Base58 公钥地址 |
+| TRX / **USDT TRC-20** | `trx` | 同一 `T…` 地址 |
 
-```
-═══════════════════════════════════════════════════════════
-  🔐 YOUR MNEMONIC PHRASE (WRITE THIS DOWN!)
-═══════════════════════════════════════════════════════════
-   1. abandon      2. ability      3. able         4. about
-   5. above        6. absent       7. absorb       8. abstract
-   ... (共 24 个单词)
-═══════════════════════════════════════════════════════════
+`--coins` 为**一个逗号分隔字符串**，例如 `btc,eth,sol,trx`（默认即四链；不要拆成多个 `--coins` 重复传参）。
 
-────────────────────────────────────────────────────────────
-  BTC Wallet
-────────────────────────────────────────────────────────────
-  Address:     bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh
-  Private Key: L5EZftvrYaSu...
-  Path:        m/84'/0'/0'/0/0
-  Type:        Native SegWit (P2WPKH)
+### 交互模式（无子命令）
 
-────────────────────────────────────────────────────────────
-  ETH Wallet
-────────────────────────────────────────────────────────────
-  Address:     0x1234567890abcdef1234567890abcdef12345678
-  Private Key: abc123...
-  Path:        m/44'/60'/0'/0/0
-  Note:        This address also works for USDT (ERC-20)
-
-... (SOL, TRX 地址)
+```bash
+./target/release/wallet-generator
+# 已离线或自动化时：
+./target/release/wallet-generator --skip-network-check
 ```
 
-## 🪙 支持的币种
+### 子命令：`new`（新建助记词并派生）
 
-| 币种 | 地址格式 | 用途 |
-|------|---------|------|
-| **BTC** | bc1... (Native SegWit) | 比特币 |
-| **ETH** | 0x... | 以太坊 / USDT ERC-20 |
-| **SOL** | Base58 | Solana |
-| **TRX** | T... | 波场 / USDT TRC-20 (推荐) |
+```text
+wallet-generator new [OPTIONS]
+```
 
-## 💡 USDT 收款建议
+```bash
+# 示例：BTC + ETH（含 ERC-20 USDT）+ SOL + TRX（含 TRC-20 USDT），SegWit + Taproot 两种 BTC
+./target/release/wallet-generator new \
+  --skip-network-check \
+  --words 24 \
+  --coins btc,eth,sol,trx \
+  --btc-kind both \
+  --account 0 \
+  --index 0 \
+  --output wallet.md
 
-USDT 有多种网络版本，推荐使用 **TRC-20**：
+# 只要一种 BTC 地址（省输出）
+./target/release/wallet-generator new \
+  --skip-network-check \
+  --coins btc,eth,sol,trx \
+  --btc-kind segwit \
+  --output wallet.md
 
-| 网络 | 地址 | 手续费 | 推荐 |
-|------|------|--------|------|
-| TRC-20 (Tron) | T 开头 | ~$1 | ⭐ 推荐 |
-| ERC-20 (Ethereum) | 0x 开头 | $5-50 | |
-| BEP-20 (BSC) | 0x 开头 | ~$0.5 | |
+# 仅打印 JSON，不落盘
+./target/release/wallet-generator new \
+  --skip-network-check \
+  --coins btc,eth,sol,trx \
+  --btc-kind segwit \
+  --json \
+  --stdout-only
 
-## 🔧 技术细节
+# 助记词/私钥不打印到终端（仍会写 --output，除非再加 --stdout-only）
+./target/release/wallet-generator new \
+  --skip-network-check \
+  --coins btc,eth,sol,trx \
+  --quiet-sensitive \
+  --output wallet.md
+```
 
-### 派生路径 (BIP44/BIP84)
+| 选项 | 默认值 | 说明 |
+|------|--------|------|
+| `--words` | `24` | `12` / `15` / `18` / `21` / `24` |
+| `--coins` | `btc,eth,sol,trx` | 逗号分隔：`btc`,`eth`,`sol`,`trx` |
+| `--btc-kind` | `both` | `segwit`（BIP84）/ `taproot`（BIP86）/ `both`（各一条 BTC） |
+| `--account` | `0` | HD `account` 下标（各协议路径中 `{account}'`） |
+| `--index` | `0` | 仅 **BTC/ETH/TRX** 的地址序号（路径末段）；**SOL** 仍用 SLIP 路径中的固定 `0'` |
+| `--output` | `wallet.md` | 备份 markdown；Unix 上 `0600` |
+| `--quiet-sensitive` | 关 | 不向 stdout 打印助记词与私钥 |
+| `--json` | 关 | stdout 输出 JSON |
+| `--stdout-only` | 关 | 不写文件 |
+| `--verify` | 开 | 再派生一遍做一致性校验 |
+| `--no-verify` | 关 | 关闭自检（不推荐） |
 
-| 币种 | 派生路径 | 标准 |
-|------|---------|------|
-| BTC | m/84'/0'/0'/0/0 | BIP84 (Native SegWit) |
-| ETH | m/44'/60'/0'/0/0 | BIP44 |
-| SOL | m/44'/501'/0'/0' | BIP44 |
-| TRX | m/44'/195'/0'/0/0 | BIP44 |
+### 子命令：`restore`（从已有助记词恢复）
 
-### 使用的库
+助记词**只从标准输入读一行**（不要用 `--mnemonic`，避免进 shell 历史）。
 
-- `mnemonic`: BIP39 助记词生成
-- `ecdsa`: ECDSA 签名算法
-- `eth-keys`: 以太坊密钥处理
-- `base58`: Base58 编码
-- `pycryptodome`: 加密算法
+```text
+wallet-generator restore [OPTIONS]
+```
 
-## ⚠️ 免责声明
+```bash
+# 单行助记词可用管道（注意不要多行、不要多余空格）
+printf '%s\n' "word1 word2 ... word24" | ./target/release/wallet-generator restore \
+  --skip-network-check \
+  --coins btc,eth,sol,trx \
+  --btc-kind segwit \
+  --output restored.md
 
-- 本工具仅供学习和个人使用
-- 使用本工具生成的钱包，风险自负
-- 请确保在安全的离线环境中使用
-- 作者不对任何资产损失负责
+# 多词、防历史：在终端里直接跑 restore，按提示粘贴一行后回车
+./target/release/wallet-generator restore --skip-network-check --coins eth,trx
+```
 
-## 📄 许可证
+### BIP39 扩展密码（passphrase）
 
-MIT License
+仅通过环境变量传入（**不要**放进命令行参数）：
 
+```bash
+export WALLET_BIP39_PASSPHRASE='your_optional_secret'
+./target/release/wallet-generator new --skip-network-check --output wallet.md
+printf '%s\n' "word1 ... word24" | ./target/release/wallet-generator restore --skip-network-check
+```
+
+## 派生路径
+
+`--account`、`--index` 会替换下表中对应数字（**SOL** 仅 `account` 参与路径：`m/44'/501'/{account}'/0'`）。
+
+| 链 | 路径（默认 account=0, index=0） | 标准 |
+|----|----------------------------------|------|
+| BTC SegWit | `m/84'/0'/{account}'/0/{index}` | BIP84 P2WPKH |
+| BTC Taproot | `m/86'/0'/{account}'/0/{index}` | BIP86 |
+| ETH | `m/44'/60'/{account}'/0/{index}` | BIP44 |
+| SOL | `m/44'/501'/{account}'/0'` | SLIP-0010 Ed25519 |
+| TRX | `m/44'/195'/{account}'/0/{index}` | BIP44 |
+
+## 许可证
+
+MIT

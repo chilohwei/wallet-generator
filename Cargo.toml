@@ -1,0 +1,33 @@
+[package]
+name = "wallet-generator"
+version = "0.3.0"
+edition = "2021"
+description = "Offline multi-chain HD wallet generator (BTC/ETH/SOL/TRX)"
+license = "MIT"
+rust-version = "1.74"
+
+[dependencies]
+anyhow = "1"
+bip39 = "2"
+bitcoin = "0.32"
+bs58 = "0.5"
+clap = { version = "4", features = ["derive"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+getrandom = "0.2"
+hex = "0.4"
+hmac = "0.12"
+k256 = { version = "0.13", features = ["ecdsa", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sha3 = "0.10"
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
